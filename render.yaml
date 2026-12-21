@@ -1,0 +1,134 @@
+# Render Blueprint — IPCM TEST environment ("ayn-ipcm")
+#
+# Render dashboard → New → Blueprint → choose this repository (branch to test) → Apply.
+# It creates the project "ayn-ipcm" with the environment "test", holding:
+#   ayn-ipcm-db   PostgreSQL 16 database
+#   ayn-ipcm-api  Django API (Python, Gunicorn)      → https://ayn-ipcm-api.onrender.com
+#   ayn-ipcm      React web app (static site)        → https://ayn-ipcm.onrender.com   ← open this one
+# If Render gives ayn-ipcm-api another address (the name is taken), put that address in VITE_API_URL of ayn-ipcm and redeploy it.
+#
+# When you apply the Blueprint, Render asks for the secret values of ayn-ipcm-api:
+#   DEMO_PASSWORD  password of the seeded role accounts (left empty: a one-time password is printed in the API's deploy log)
+#   ADMIN_EMAIL / ADMIN_PASSWORD  optional system administrator account
+#
+# Plans: the smallest PAID plans — API 0.5c-512mb (always on, no sleep) and database 0.1c-256mb (no expiry). The web app
+# is a static site (no plan). The first start (migrations and the three projects) peaks under 200 MB of memory.
+# The web app shows a "Test environment" label. The database is seeded once with the lookups, the role accounts and the projects of
+# backend/initial_data (DGI, SSRR, GTE). Set SEED_DEMO=0 before the first deploy for an empty system.
+
+projects:
+  - name: ayn-ipcm
+    environments:
+      - name: test
+        databases:
+          - name: ayn-ipcm-db
+            databaseName: ayn_ipcm
+            user: ayn_ipcm
+            plan: 0.1c-256mb                # smallest paid Postgres plan (0.1 CPU / 256 MB); does not expire
+            postgresMajorVersion: "16"
+
+        services:
+          # ---------------- API: Django + DRF + Gunicorn (Python runtime) ----------------
+          - type: web
+            name: ayn-ipcm-api
+            runtime: python
+            plan: 0.5c-512mb                # smallest paid web plan (0.5 CPU / 512 MB); always on
+            rootDir: backend
+            buildCommand: >-
+              pip install -r requirements.txt &&
+              DJANGO_SECRET_KEY=build-only DATABASE_URL=sqlite:////tmp/build.db python manage.py collectstatic --noinput
+            # runs once per deploy, before the new version starts: migrations, the first-time data load, constraint upgrade
+            preDeployCommand: >-
+              python manage.py migrate --noinput &&
+              if [ "$SEED_DEMO" = "1" ]; then python manage.py seed_demo --if-empty --add-missing; fi &&
+              python manage.py sync_constraints --if-needed
+            startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers ${WEB_CONCURRENCY:-2} --timeout 120 --access-logfile -
+            healthCheckPath: /api/health/
+            autoDeploy: true
+            envVars:
+              - key: PYTHON_VERSION             # same Python as the Docker image (docker-compose)
+                value: "3.12.8"
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: ayn-ipcm-db
+                  property: connectionString
+              - key: DJANGO_SECRET_KEY
+                generateValue: true
+              - key: JWT_SIGNING_KEY
+                generateValue: true
+              - key: DJANGO_DEBUG
+                value: "0"
+              - key: DJANGO_ALLOWED_HOSTS
+                value: ".onrender.com"
+              # the web app calls the API from its own onrender.com address
+              - key: CORS_ALLOWED_ORIGIN_REGEXES
+                value: '^https://ayn-ipcm(-[a-z0-9]+)?\.onrender\.com$'
+              - key: CSRF_TRUSTED_ORIGINS
+                value: "https://*.onrender.com"
+              - key: SECURE_COOKIES
+                value: "1"
+              - key: SECURE_SSL_REDIRECT
+                value: "1"
+              - key: SECURE_HSTS_SECONDS        # Render serves HTTPS only
+                value: "31536000"
+              - key: NUM_PROXIES
+                value: "1"
+              - key: ADMIN_ENABLED              # Django admin off in the test environment
+                value: "0"
+              - key: TIME_ZONE
+                value: Asia/Riyadh
+              - key: WEB_CONCURRENCY            # 512 MB instance
+                value: "2"
+              - key: SEED_DEMO                  # lookups, role accounts and the projects of backend/initial_data, once; 0 = empty system
+                value: "1"
+              - key: DEMO_PASSWORD              # fill in the dashboard (never in this file)
+                sync: false
+              - key: ADMIN_EMAIL
+                sync: false
+              - key: ADMIN_PASSWORD
+                sync: false
+
+          # ---------------- Web app: React (Vite) static site ----------------
+          - type: web
+            name: ayn-ipcm
+            runtime: static
+            rootDir: frontend
+            buildCommand: npm ci && npm run build
+            staticPublishPath: ./dist
+            pullRequestPreviewsEnabled: false
+            envVars:
+              - key: VITE_API_URL               # address of ayn-ipcm-api, baked into the bundle at build time
+                value: https://ayn-ipcm-api.onrender.com
+              - key: VITE_ENV_LABEL             # label shown in the app and the browser tab
+                value: Test environment
+              - key: NODE_VERSION
+                value: "22"
+            headers:
+              - path: /assets/*
+                name: Cache-Control
+                value: public, max-age=31536000, immutable
+              - path: /*
+                name: Content-Security-Policy
+                value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.onrender.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests"
+              - path: /*
+                name: X-Content-Type-Options
+                value: nosniff
+              - path: /*
+                name: X-Frame-Options
+                value: DENY
+              - path: /*
+                name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - path: /*
+                name: Permissions-Policy
+                value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+              - path: /*
+                name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - path: /*                        # keep the test site out of search engines
+                name: X-Robots-Tag
+                value: noindex, nofollow
+            routes:
+              - type: rewrite
+                source: /*
+                destination: /index.html

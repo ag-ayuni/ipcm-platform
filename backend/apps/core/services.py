@@ -1,0 +1,95 @@
+from django.db import transaction
+
+from apps.accounts.models import ProjectMembership, User
+
+from .models import AuditLog, LookupList, LookupValue, Notification
+
+
+def _digest(prev, e):
+    import hashlib
+    import json
+    body = json.dumps([prev, e.created_at.isoformat(), e.project_code, e.user_name, e.role, e.entity, e.entity_id, e.action,
+                       e.changes, e.note, e.ip or ""], sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def audit(project, user, role, entity, entity_id, action, changes=None, note=""):
+    """Append one entry to the audit trail (with the request's IP / browser and a hash chained to the previous entry)."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .middleware import current_request_meta
+    ip, ua = current_request_meta()
+    u = user if user and getattr(user, "is_authenticated", False) else None
+    pr = project if project is not None and getattr(project, "pk", None) and not getattr(project, "is_portfolio", False) else None
+    with transaction.atomic():
+        last = AuditLog.objects.select_for_update().order_by("-id").only("hash").first()
+        e = AuditLog(project=pr, project_code=getattr(pr, "code", "") or "", user=u, user_name=(u.full_name or u.email) if u else "System",
+                     role=role or "", entity=entity, entity_id=str(entity_id)[:40], action=str(action)[:80], changes=changes or [],
+                     note=note or "", ip=ip, user_agent=ua, created_at=timezone.now())
+        e.prev_hash = last.hash if last else ""
+        e.hash = _digest(e.prev_hash, e)   # sealed before it is written: one insert
+        e.save()
+    return e
+
+
+def verify_chain(limit=None):
+    """Recompute the hash chain. Returns {"checked", "ok", "first_bad"}. Entries written before v5.0 have no hash and are skipped."""
+    qs = AuditLog.objects.order_by("id").exclude(hash="")
+    checked, prev, bad = 0, None, None
+    for e in qs.iterator(chunk_size=2000):
+        if prev is not None and e.prev_hash != prev:
+            bad = bad or {"id": e.id, "at": e.created_at, "reason": "the entry before it was changed or deleted"}
+        if _digest(e.prev_hash, e) != e.hash:
+            bad = bad or {"id": e.id, "at": e.created_at, "reason": "the entry itself was changed"}
+        prev, checked = e.hash, checked + 1
+        if limit and checked >= limit:
+            break
+    return {"checked": checked, "ok": bad is None, "first_bad": bad}
+
+
+def history(entity, entity_id, limit=100):
+    return [{"at": h.created_at, "user": h.user.full_name if h.user else (h.user_name or "System"), "role": h.role, "action": h.action,
+             "changes": h.changes, "note": h.note}
+            for h in AuditLog.objects.filter(entity=entity, entity_id=str(entity_id)).select_related("user")[:limit]]
+
+
+def notify(users, title, body="", level="info", project=None, link=""):
+    seen = set()
+    rows = []
+    for u in users:
+        if u and u.pk not in seen and u.is_active:
+            seen.add(u.pk)
+            rows.append(Notification(user=u, project=project, title=title[:200], body=body[:500], level=level, link=link[:200]))
+    Notification.objects.bulk_create(rows)
+
+
+def team(project, *roles):
+    return User.objects.filter(memberships__project=project, memberships__role__in=roles, is_active=True)
+
+
+def global_users(*roles):
+    return User.objects.filter(global_role__in=roles, is_active=True)
+
+
+def ensure_lookup_values(key, values, user=None, project=None):
+    """Add unseen values (from imports or forms) to a shared list. Returns how many were added."""
+    try:
+        lst = LookupList.objects.get(key=key)
+    except LookupList.DoesNotExist:
+        return 0
+    existing = set(lst.values.values_list("value", flat=True))
+    start = lst.values.count()
+    new = []
+    for v in values:
+        v = (v or "").strip() if isinstance(v, str) else v
+        if v and isinstance(v, str) and v not in existing:
+            existing.add(v)
+            new.append(LookupValue(list=lst, value=v[:200], sort_order=start + len(new), created_by=user, added_on_project=project))
+    with transaction.atomic():
+        LookupValue.objects.bulk_create(new, ignore_conflicts=True)
+    return len(new)
+
+
+def memberships_for(project):
+    return ProjectMembership.objects.filter(project=project).select_related("user")

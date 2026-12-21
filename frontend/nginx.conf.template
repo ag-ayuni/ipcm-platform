@@ -1,0 +1,55 @@
+# IPCM web tier: serves the React build and proxies the API (same origin → no CORS, strict CSP).
+server_tokens off;
+
+map $sent_http_content_type $ipcm_csp {
+    default "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+}
+
+server {
+    listen ${FRONTEND_PORT};          # from FRONTEND_PORT (.env → docker-compose → container)
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    client_max_body_size 21m;          # Excel imports (API limit is MAX_UPLOAD_MB=20)
+    client_body_timeout 60s;
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # Security headers live in one file and are included in every location,
+    # because nginx drops server-level add_header lines in a location that sets its own.
+    include /etc/nginx/snippets/security-headers.conf;
+
+    location = /healthz { access_log off; default_type text/plain; return 200 "ok"; }
+
+    # API and Django admin go to the backend container (the API sends its own strict headers)
+    location ~ ^/(api|${ADMIN_PATH}|static)/ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;
+        proxy_hide_header Server;
+        limit_except GET HEAD POST PUT PATCH DELETE OPTIONS { deny all; }
+    }
+
+    # Long-lived cache for hashed build assets
+    location /assets/ {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # Never serve dotfiles or source maps
+    location ~ /\.(?!well-known) { deny all; }
+    location ~ \.map$ { deny all; }
+
+    # Single-page app: every other route serves index.html
+    location / {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri /index.html;
+    }
+}
