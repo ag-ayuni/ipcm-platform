@@ -1,0 +1,82 @@
+# IPCM — run the whole stack locally:  docker compose up --build
+# Only the frontend is published on the host, on FRONTEND_PORT from .env (default 8080):
+#   App: http://localhost:${FRONTEND_PORT}   API (proxied): http://localhost:${FRONTEND_PORT}/api/health/   Admin: http://localhost:${FRONTEND_PORT}/admin/
+# The API and the database stay on the private Compose network.
+name: ipcm
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ipcm}
+      POSTGRES_USER: ${POSTGRES_USER:-ipcm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ipcm}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Not published. To reach Postgres from this machine (e.g. pgAdmin), uncomment:
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      args:                                   # only needed behind a corporate proxy (leave empty otherwise)
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # same values as the db service (any characters allowed in the password)
+      POSTGRES_DB: ${POSTGRES_DB:-ipcm}
+      POSTGRES_USER: ${POSTGRES_USER:-ipcm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ipcm}
+      DB_HOST: db
+      DB_PORT: "5432"
+      # the browser reaches Django admin through the frontend port
+      CSRF_TRUSTED_ORIGINS: http://localhost:${FRONTEND_PORT:-8080},http://127.0.0.1:${FRONTEND_PORT:-8080}
+      CORS_ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-8080},http://127.0.0.1:${FRONTEND_PORT:-8080}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"            # internal only — the frontend proxies /api and /admin
+    # To call the API directly from this machine while debugging, uncomment:
+    # ports:
+    #   - "127.0.0.1:8000:8000"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ""
+        FRONTEND_PORT: ${FRONTEND_PORT:-8080}
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+    restart: unless-stopped
+    environment:
+      FRONTEND_PORT: ${FRONTEND_PORT:-8080}
+      API_UPSTREAM: http://backend:8000
+      ADMIN_PATH: ${ADMIN_PATH:-admin}
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8080}:${FRONTEND_PORT:-8080}"   # same port on the host and inside the container
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+volumes:
+  pgdata:
+    # Upgrading an installation started before v5.1 (project “ufuq”)? Keep its data by setting DB_VOLUME=ufuq_pgdata in .env
+    # (and keep its POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD) — see README “Upgrading from Ufuq”.
+    name: ${DB_VOLUME:-ipcm_pgdata}

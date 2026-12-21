@@ -1,0 +1,486 @@
+"""End-to-end API tests for the main journeys. Run: python manage.py test"""
+import os as _os
+_os.environ.setdefault("DEMO_PASSWORD", "IPCM@2026")   # test accounts only
+
+
+from django.core.management import call_command
+from rest_framework.test import APITestCase
+
+from apps.accounts.models import User
+from apps.core.models import Project
+
+import os
+import unittest
+from pathlib import Path
+
+# The repository ships without Excel files. Tests that need Al-Ayuni's five IMR files run only when
+# IPCM_INITIAL_DATA points at a folder holding them; the rest always run.
+DATA = Path(os.getenv("IPCM_INITIAL_DATA") or os.getenv("UFUQ_INITIAL_DATA") or "/nonexistent")   # UFUQ_… = name before v5.1
+needs_files = unittest.skipUnless((DATA / "Imam_Muslim_Master_Schedule.xlsx").exists(), "set IPCM_INITIAL_DATA to the folder with the IMR Excel files")
+SAMPLE_XLSX = DATA / "Imam_Muslim_Master_Schedule.xlsx"
+
+
+def other_project():
+    """A second, empty project created only inside the tests (the application ships with the IMR files only)."""
+    from apps.accounts.models import ProjectMembership
+    p, _ = Project.objects.get_or_create(code="TST", defaults={"name": "Test project", "business_unit": "Infrastructure BU"})
+    u, created = User.objects.get_or_create(email="pcm.tst@aicc.example", defaults={"username": "pcm.tst@aicc.example", "full_name": "TST PCM"})
+    if created:
+        u.set_password("IPCM@2026")
+        u.save()
+    ProjectMembership.objects.get_or_create(project=p, user=u, defaults={"role": "PCM"})
+    return p
+
+
+@needs_files
+class IPCMFlows(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+
+    def login(self, email):
+        r = self.client.post("/api/auth/login/", {"email": email, "password": "IPCM@2026"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        return r.data["user"]
+
+    def setUp(self):
+        from apps.lookahead.tests import relax_import_checks
+        relax_import_checks()
+        from django.core.cache import cache
+        cache.clear()  # throttle counters
+        self.imr = Project.objects.get(code="IMR")
+        self.base = f"/api/projects/{self.imr.pk}"
+
+    def test_access_is_per_project(self):
+        other_project()
+        me = self.login("pcm.tst@aicc.example")
+        self.assertEqual([m["code"] for m in me["memberships"]], ["TST"])
+        self.assertEqual(self.client.get(self.base + "/activities/").status_code, 403)
+        self.assertEqual(len(self.client.get("/api/projects/").data), 1)
+        self.login("vp.of.project.management@aicc.example")
+        self.assertEqual(len(self.client.get("/api/projects/").data), Project.objects.count())
+
+    def test_register_paging_filters_and_summary(self):
+        self.login("project.director.imr@aicc.example")
+        r = self.client.get(self.base + "/activities/?page_size=50&status=Uncontrolled&window=v4w")
+        self.assertEqual(r.status_code, 200)
+        self.assertLessEqual(len(r.data["results"]), 50)
+        self.assertTrue(all(a["status"] == "Uncontrolled" for a in r.data["results"]))
+        s = self.client.get(self.base + "/summary/?horizon=v4m").data
+        self.assertAlmostEqual(s["total"] / 1e6, 77.31, places=1)        # budgeted total cost of the 1,265 activities of the 4-month file
+        self.assertAlmostEqual(s["uncontrolled"] / 1e6, 29.97, places=1)
+        self.assertEqual(s["activities"], 1265)
+
+    def test_pcm_to_pd_cycle_and_import_lock(self):
+        self.login("project.controls.manager.imr@aicc.example")
+        a = self.client.get(self.base + "/activities/?page_size=1&window=v4w&status=Controlled").data["results"][0]
+        r = self.client.patch(f"{self.base}/activities/{a['id']}/", {"changes": {"c_site": True, "r_site": "Checked on site", "d_site": "2030-01-05"}, "submit": True}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["approval"], "submitted")
+        # imported values are locked for PCM
+        self.assertEqual(self.client.post(f"{self.base}/activities/{a['id']}/pd-update/", {"changes": {"budget": 1}, "note": "x"}, format="json").status_code, 403)
+        self.login("project.director.imr@aicc.example")
+        r = self.client.post(f"{self.base}/activities/{a['id']}/approve/")
+        self.assertEqual(r.data["approval"], "approved")
+        self.assertEqual({x["key"]: x["remarks"] for x in r.data["checked"]}["site"], "Checked on site")
+        r = self.client.post(f"{self.base}/activities/{a['id']}/pd-update/", {"changes": {"budget": "150000"}, "note": "Re-allocation"}, format="json")
+        self.assertEqual(r.data["budget"], 150000.0)
+
+    def test_acceptance_cycle_with_cost_reduction(self):
+        self.login("project.director.imr@aicc.example")
+        made = self.client.post(self.base + "/cases/", {"horizon": "v4m"}, format="json").data
+        self.assertGreater(made["created"], 0)
+        cid = made["cases"][0]["id"]
+        url = f"{self.base}/cases/{cid}/decide/"
+        self.assertEqual(self.client.post(url, {"action": "accept"}, format="json").status_code, 403)  # PD cannot decide
+        self.login("vp.of.project.management@aicc.example")
+        self.assertEqual(self.client.post(url, {"action": "accept"}, format="json").data["step"], "ceo")
+        self.login("ceo.infrastructure.bu@aicc.example")
+        self.assertEqual(self.client.post(url, {"action": "reduce", "note": "Too high", "target": 100000}, format="json").data["step"], "cr")
+        self.login("project.director.imr@aicc.example")
+        self.assertEqual(self.client.post(url, {"action": "respond", "note": "Resequence", "saving": 100000}, format="json").data["step"], "ceo")
+        self.login("ceo.infrastructure.bu@aicc.example")
+        self.client.post(url, {"action": "accept"}, format="json")
+        self.login("board.member@aicc.example")
+        d = self.client.post(url, {"action": "accept"}, format="json").data
+        self.assertEqual(d["step"], "done")
+        self.assertEqual(d["savings"], 100000.0)
+
+    def test_engineering_and_procurement_roles_work_on_constraints(self):
+        self.login("engineering.coordinator.imr@aicc.example")
+        r = self.client.get(f"/api/projects/{self.imr.pk}/controls/constraints/")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data["count"] > 0)
+        self.login("procurement.officer.imr@aicc.example")
+        self.assertEqual(self.client.get(f"/api/projects/{self.imr.pk}/controls/constraints/").status_code, 200)
+
+    def test_admin_lookups_users_reports(self):
+        self.login("system.administrator@aicc.example")
+        lists = self.client.get("/api/lookups/").data["lists"]
+        self.assertEqual({l["key"] for l in lists}, {"status", "action_by", "c_category", "bu"})   # 6.0: no engineering / procurement lists
+        self.assertEqual(self.client.get("/api/users/?page_size=10").data["count"], User.objects.count())
+        self.assertEqual(self.client.get(f"/api/reports/{self.imr.pk}/lookahead.xlsx").status_code, 200)
+        self.assertEqual(self.client.get("/api/reports/portfolio.xlsx").status_code, 200)
+        self.assertGreaterEqual(self.client.get("/api/alerts/").status_code, 200)
+
+    def test_new_project_without_pd_and_pcm(self):
+        """6.7: the Project Director and the PCM are optional when a project is created; they are assigned later."""
+        self.login("system.administrator@aicc.example")
+        r = self.client.post("/api/projects/", {"code": "nrl", "name": "No roles yet", "pd_id": "", "pcm_id": ""}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((r.data["code"], r.data["pd"], r.data["pcm"]), ("NRL", [], []))
+        pd = User.objects.get(email="project.director.imr@aicc.example")
+        r = self.client.post("/api/projects/", {"code": "ONE", "name": "PD only", "pd_id": pd.id}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual([x["id"] for x in r.data["pd"]], [pd.id])
+        self.assertEqual(self.client.post("/api/projects/", {"code": "TWO", "name": "Same person", "pd_id": pd.id, "pcm_id": pd.id}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/projects/", {"code": "", "name": "No code"}, format="json").status_code, 400)
+        p = Project.objects.get(code="NRL")                                       # assigned later from the team panel
+        r = self.client.post(f"/api/projects/{p.pk}/team/", {"user_id": pd.id, "role": "PD"}, format="json")
+        self.assertIn(r.status_code, (200, 201), r.content)
+
+    def test_excel_import_into_new_project(self):
+        if not SAMPLE_XLSX.exists():
+            self.skipTest("sample workbook not present")
+        silz = other_project()  # empty, unlocked project
+        self.login("pcm.tst@aicc.example")
+        with open(SAMPLE_XLSX, "rb") as f:
+            r = self.client.post(f"/api/projects/{silz.pk}/imports/", {"file": f, "kind": "ms", "preview": "0"}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["new"], 9589)
+        self.assertTrue(r.data["baseline"])                      # the first master schedule is the baseline
+        silz.refresh_from_db()
+        self.assertTrue(silz.import_locked)
+        with open(SAMPLE_XLSX, "rb") as f:  # master schedule locked for PCM now
+            self.assertEqual(self.client.post(f"/api/projects/{silz.pk}/imports/", {"file": f, "kind": "ms"}, format="multipart").status_code, 403)
+        with open(SAMPLE_XLSX.parent / "4_Weeks_Look_Ahead.xlsx", "rb") as f:   # weekly look-ahead stays open to the PCM
+            self.assertEqual(self.client.post(f"/api/projects/{silz.pk}/imports/", {"file": f, "kind": "4w"}, format="multipart").status_code, 200)
+
+
+class SecurityTests(APITestCase):
+    """OWASP-oriented checks: authentication hardening, access control, safe errors and exports."""
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+
+    def setUp(self):
+        from apps.lookahead.tests import relax_import_checks
+        relax_import_checks()
+        from django.core.cache import cache
+        cache.clear()
+
+    def _login(self, email, pw="IPCM@2026"):
+        return self.client.post("/api/auth/login/", {"email": email, "password": pw}, format="json")
+
+    def test_lockout_after_repeated_failures_and_generic_message(self):
+        email = "engineering.coordinator.imr@aicc.example"
+        for _ in range(5):
+            r = self._login(email, "wrong-password")
+            self.assertEqual(r.status_code, 401)
+            self.assertEqual(r.data["detail"], "E-mail or password is incorrect.")
+        self.assertEqual(self._login("nobody@aicc.example", "x").data["detail"], "E-mail or password is incorrect.")
+        self.assertEqual(self._login(email).status_code, 429)  # locked even with the right password
+        u = User.objects.get(email=email)
+        self.assertIsNotNone(u.locked_until)
+
+    def test_logout_revokes_refresh_token(self):
+        r = self._login("project.director.imr@aicc.example")
+        refresh = r.data["refresh"]
+        self.assertEqual(self.client.post("/api/auth/logout/", {"refresh": refresh}, format="json").status_code, 204)
+        self.assertEqual(self.client.post("/api/auth/refresh/", {"refresh": refresh}, format="json").status_code, 401)
+
+    def test_refresh_rotation_blacklists_old_token(self):
+        refresh = self._login("project.director.imr@aicc.example").data["refresh"]
+        self.assertEqual(self.client.post("/api/auth/refresh/", {"refresh": refresh}, format="json").status_code, 200)
+        self.assertEqual(self.client.post("/api/auth/refresh/", {"refresh": refresh}, format="json").status_code, 401)
+
+    def test_unauthenticated_and_cross_project_access_denied(self):
+        imr = Project.objects.get(code="IMR")
+        self.assertEqual(self.client.get(f"/api/projects/{imr.pk}/activities/").status_code, 401)
+        other_project()
+        r = self._login("pcm.tst@aicc.example")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        self.assertEqual(self.client.get(f"/api/projects/{imr.pk}/activities/").status_code, 403)
+        self.assertEqual(self.client.get("/api/users/").status_code, 403)
+
+    def test_portfolio_scope_is_read_only(self):
+        r = self._login("vp.of.project.management@aicc.example")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        self.assertEqual(self.client.get("/api/projects/0/activities/").status_code, 200)
+        self.assertEqual(self.client.get("/api/projects/0/summary/?horizon=v4m").status_code, 200)
+        self.assertEqual(self.client.post("/api/projects/0/activities/bulk/", {"ids": [1], "action": "approve"}, format="json").status_code, 403)
+
+    def test_user_ordering_whitelist_and_admin_password_policy(self):
+        r = self._login("system.administrator@aicc.example")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        self.assertEqual(self.client.get("/api/users/?ordering=password").status_code, 200)  # ignored, not used for sorting
+        bad = self.client.post("/api/users/", {"email": "new.user@aicc.example", "full_name": "New User", "password": "12345678"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        ok = self.client.post("/api/users/", {"email": "new.user@aicc.example", "full_name": "New User", "password": "Long-Enough-Pass-2026"}, format="json")
+        self.assertEqual(ok.status_code, 201)
+
+    def test_security_headers_and_formula_escaping(self):
+        from apps.core.excel import safe_cell
+        r = self.client.get("/api/health/")
+        self.assertEqual(r["X-Content-Type-Options"], "nosniff")
+        self.assertIn("default-src 'none'", r["Content-Security-Policy"])
+        self.assertEqual(r["Cache-Control"], "no-store")
+        self.assertEqual(safe_cell("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")")
+        self.assertEqual(safe_cell("Normal text"), "Normal text")
+
+    def test_upload_rejects_non_excel(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        r = self._login("project.director.imr@aicc.example")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        imr = Project.objects.get(code="IMR")
+        f = SimpleUploadedFile("evil.xlsx", b"<script>alert(1)</script>", content_type="application/vnd.ms-excel")
+        r = self.client.post(f"/api/projects/{imr.pk}/imports/", {"file": f, "kind": "4w", "preview": "1"}, format="multipart")
+        self.assertEqual(r.status_code, 400)
+
+
+class DataRulesTests(APITestCase):
+    """Import & data rules: duplicates, required fields, record validation and the data-quality check."""
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+
+    def setUp(self):
+        from apps.lookahead.tests import relax_import_checks
+        relax_import_checks()
+        from django.core.cache import cache
+        cache.clear()
+        r = self.client.post("/api/auth/login/", {"email": "project.director.imr@aicc.example", "password": "IPCM@2026"}, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+        self.p = Project.objects.get(code="IMR")
+
+    def test_lookahead_columns_any_order_any_sheet(self):
+        """A workbook whose first sheet is a raw P6 export (also with “Activity ID”), whose look-ahead headers start on row 3,
+        are in a different order and use other capitals / spacing / line breaks, still imports from the right sheet."""
+        import io
+        from openpyxl import Workbook
+        wb = Workbook()
+        raw = wb.active
+        raw.title = "Sheet2"
+        raw.append(["Activity ID", "Activity Name", "Start", "Finish", "Activity Status"])
+        raw.append(["X-1", "Raw export row", "2026-01-01", "2026-01-02", "Not Started"])
+        la = wb.create_sheet("4 Months Look Ahead")
+        la.append([None])
+        la.append(["Look-ahead"])
+        la.append([None, "readiness  STATUS ", "Activity\nName", "ACTIVITY ID", "Finish", "Start", "Material (Procurement)", "Major Wbs", "sub wbs",
+                   "Financial", "Budgeted Total Cost", "Critical", "Activity Status", "Remarks", "Action Date"])
+        la.append([None, "Uncontrolled ", "Test activity", "T-1", "2026-02-10", "2026-02-01", True, "NOC", "Permit", False, 0, 5, "Not Started", "test", None])   # test-only row
+        b = io.BytesIO(); wb.save(b); b.seek(0); b.name = "la.xlsx"
+        r = self.client.post(f"/api/projects/{self.p.pk}/imports/", {"file": b, "kind": "4m", "preview": "1", "period": "2026-02-01", "schedule": "int"}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["sheet"], "4 Months Look Ahead")
+        self.assertEqual(r.data["rows"], 1)
+        for c in ("Readiness Status", "Activity Name", "Activity ID", "Work Category (Major WBS)", "Work Package (Sub-WBS)", "Financial"):
+            self.assertIn(c, r.data["mapped"])
+        self.assertEqual(r.data["by_status"]["Uncontrolled"]["count"], 1)
+
+    def test_hidden_sheets_and_columns_follow_settings(self):
+        """Hidden sheets and hidden columns are ignored (System settings → Excel imports); clearing the options reads them."""
+        import io
+        from openpyxl import Workbook
+        from apps.core.models import SystemSetting
+        RS = "Remarks for Site, Space & Access (PM)"
+        H = ["Activity ID", "Activity Name", "Start", "Finish", "Readiness Status", RS]
+        wb = Workbook()
+        vis = wb.active
+        vis.title = "4 Months Look Ahead"
+        vis.append(H)
+        vis.append(["V-1", "Visible activity", "2026-02-01", "2026-02-10", "No Issue", "hidden remark"])   # test-only row
+        vis.column_dimensions["F"].hidden = True          # the constraint's remarks column hidden
+        old = wb.create_sheet("Old copy")
+        old.append(H + ["Financial", "Critical", "Activity Status"])   # a better match, but hidden
+        old.append(["O-1", "Old activity", "2026-01-01", "2026-01-10", "Controlled", "", True, 1, "Not Started"])
+        old.sheet_state = "hidden"
+        b = io.BytesIO(); wb.save(b)
+
+        def preview():
+            f = io.BytesIO(b.getvalue()); f.name = "la.xlsx"
+            return self.client.post(f"/api/projects/{self.p.pk}/imports/", {"file": f, "kind": "4m", "preview": "1", "period": "2026-02-01", "schedule": "int"}, format="multipart")
+        r = preview()
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["sheet"], "4 Months Look Ahead")
+        self.assertEqual(r.data["ignored_sheets"], ["Old copy"])
+        self.assertEqual(r.data["ignored_columns"], [RS])
+        self.assertNotIn(RS, r.data["mapped"])
+        s = SystemSetting.get()
+        s.import_skip_hidden_sheets = s.import_skip_hidden_columns = False
+        s.save()
+        r = preview()
+        self.assertEqual(r.data["sheet"], "Old copy")
+        self.assertEqual(r.data["ignored_sheets"], [])
+        self.assertIn(RS, r.data["mapped"])
+
+    HEAD = ["Major Wbs", "Sub-Wbs", "Activity ID", "Activity Name", "Budgeted Total Cost", "Start", "Finish", "Critical", "Activity Status", "Readiness Status"]
+
+    def _la_file(self, rows):
+        import io
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "4 Weeks Look Ahead"
+        ws.append(self.HEAD)
+        for r in rows:
+            ws.append(r)
+        b = io.BytesIO()
+        wb.save(b)
+        b.seek(0)
+        b.name = "la.xlsx"
+        return b
+
+    def _post(self, rows, preview):
+        return self.client.post(f"/api/projects/{self.p.pk}/imports/", {"file": self._la_file(rows), "kind": "4w", "preview": "1" if preview else "0",
+                                                                        "period": "2030-01-06", "schedule": "int"}, format="multipart")
+
+    def _set_rules(self, kind, **kw):
+        from apps.core import datarules
+        datarules.save_rules({kind: kw})
+
+    def _row(self, aid, name, start="2030-01-07", finish="2030-01-20"):   # test-only rows
+        return ["Roads", "Civil", aid, name, 1000, start, finish, 5, "Not Started", "No Issue"]
+
+    def test_duplicates_block_then_keep_last(self):
+        rows = [self._row("T-1", "Title A"), self._row("T-1", "Title B")]
+        r = self._post(rows, True)
+        self.assertEqual(len(r.data["quality"]["duplicates"]), 1)
+        r = self._post(rows, False)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("more than once", r.data["detail"])
+        self.assertIn("report", r.data)
+        self._set_rules("la", duplicates="last")
+        r = self._post(rows, False)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.p.activities.get(activity_id="T-1").name, "Title B")
+
+    def test_required_and_date_errors_block_or_skip(self):
+        rows = [self._row("T-2", ""),                                              # name missing
+                self._row("T-3", "Ok", "2030-01-20", "2030-01-07"),                 # finish before start
+                self._row("T-5", "Ok")]
+        r = self._post(rows, True)
+        q = r.data["quality"]
+        self.assertEqual(q["error_rows"], 2)
+        msgs = " ".join(i["message"] for i in q["issues"])
+        self.assertIn("Activity Name is required", msgs)
+        self.assertIn("is before Start", msgs)
+        self._set_rules("la", errors="skip")
+        r = self._post(rows, False)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(self.p.activities.filter(activity_id="T-5").exists())
+        self.assertFalse(self.p.activities.filter(activity_id__in=["T-2", "T-3"]).exists())
+
+    def test_form_validation_returns_field_errors(self):
+        a = self.p.activities.filter(in_4w=True, status="Controlled").first()
+        r = self.client.post(f"/api/projects/{self.p.pk}/activities/{a.pk}/pd-update/", {"changes": {"status": "No Issue"}, "note": "x"}, format="json")
+        if a.checked():
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("status", r.data["errors"])
+        r = self.client.post(f"/api/projects/{self.p.pk}/activities/{a.pk}/pd-update/", {"changes": {"start": "not a date"}, "note": "x"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_rules_endpoint_and_quality(self):
+        r = self.client.get("/api/data-rules/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("required", r.data["la"]["rules"])
+        self.assertEqual(set(r.data), {"ms", "la"})
+        self.assertEqual(self.client.put("/api/data-rules/", {"la": {"duplicates": "first"}}, format="json").status_code, 403)  # PD is not admin
+        r = self.client.get(f"/api/projects/{self.p.pk}/quality/?kind=la")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("similar", r.data)
+        self.assertEqual(self.client.get(f"/api/projects/{self.p.pk}/quality/?kind=proc").status_code, 400)
+
+
+    def test_each_check_can_be_switched_off(self):
+        """v6.4: every data check has its own switch; a check switched off no longer reports, the checks kept in
+        Settings follow the same switch, and the old 'date checks off' setting still reads as those checks off."""
+        import datetime as d
+        from apps.core import datarules as dr
+        from apps.core.models import SystemSetting
+        row = {"activity_id": "A-1", "activity_name": "x", "start": d.date(2026, 3, 10), "finish": d.date(2026, 3, 1),
+               "status": "Controlled", "activity_status": "Not Started", "c_mat": True, "r_mat": "r", "d_mat": d.date(2026, 3, 20)}
+        msgs = lambda: " | ".join(m for _f, _l, m in dr.check_record("la", row))
+        on = dr.enabled("la")
+        self.assertIn("finish_after_start", on)
+        self.assertNotIn("action_before_start", on)          # new check, off until switched on
+        before = msgs()
+        self.assertNotIn("after the activity Start", before)
+        dr.save_rules({"la": {"checks": {"finish_after_start": False, "action_before_start": True, "data_date": True}}})
+        after = msgs()
+        self.assertNotEqual(before, after)
+        self.assertIn("after the activity Start", after)
+        self.assertTrue(len([m for m in before.split(" | ") if m not in after]) >= 1)   # the finish/start message is gone
+        self.assertTrue(SystemSetting.get().la_4m_data_date_check)                     # the Settings field follows the switch
+        dr.save_rules({"la": {"checks": {"data_date": False}}})
+        self.assertFalse(SystemSetting.get().la_4m_data_date_check)
+        from django.core.exceptions import ValidationError as VE
+        from rest_framework.exceptions import ValidationError as DVE
+        with self.assertRaises((VE, DVE)):
+            dr.save_rules({"la": {"checks": {"no_such_check": True}}})
+        s = SystemSetting.get(); s.import_rules = {"ms": {"date_checks": False}}; s.save()   # value stored before v6.4
+        self.assertFalse(dr.checks("ms")["finish_after_start"])
+        self.assertTrue(dr.checks("ms")["readable"])
+
+
+class CurrencyTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+
+    def setUp(self):
+        from apps.lookahead.tests import relax_import_checks
+        relax_import_checks()
+        from django.core.cache import cache
+        cache.clear()
+
+    def _as(self, email):
+        r = self.client.post("/api/auth/login/", {"email": email, "password": "IPCM@2026"}, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
+
+    def test_switch_to_usd_converts_text_and_reports(self):
+        import io
+        from openpyxl import load_workbook
+        self._as("system.administrator@aicc.example")
+        self.assertEqual(self.client.put("/api/settings/", {"currency": "EUR"}, format="json").status_code, 400)
+        r = self.client.put("/api/settings/", {"currency": "USD", "usd_rate": "3.75"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["currency"], "USD")
+        self.assertEqual(self.client.get("/api/meta/").data["settings"]["currency"], "USD")
+        self._as("project.director.imr@aicc.example")
+        imr = Project.objects.get(code="IMR")
+        s = self.client.get(f"/api/projects/{imr.pk}/summary/?horizon=v4m").data
+        self.assertNotIn("SAR", s["headline"])                    # amounts are numbers; the screen and reports format the currency
+        x = self.client.get(f"/api/reports/{imr.pk}/summary.xlsx?horizon=v4m")
+        wb = load_workbook(io.BytesIO(b"".join(x.streaming_content) if hasattr(x, "streaming_content") else x.content))
+        txt = " ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value)
+        self.assertIn("(USD)", txt)
+
+
+class MoneyScaleTests(APITestCase):
+    """System settings → Amounts shown as: auto / K / M / full."""
+
+    def test_money_text_scales(self):
+        from apps.core.currency import money_text
+        sar = ("SAR", 3.75)
+        self.assertEqual(money_text(19_940_312, sar, "auto"), "19.94 M SAR")
+        self.assertEqual(money_text(850_512, sar, "auto"), "850.51 K SAR")
+        self.assertEqual(money_text(820, sar, "auto"), "820 SAR")
+        self.assertEqual(money_text(820, sar, "K"), "0.82 K SAR")
+        self.assertEqual(money_text(850_512, sar, "M"), "0.85 M SAR")
+        self.assertEqual(money_text(19_940_312, sar, "full"), "19,940,312 SAR")
+        self.assertEqual(money_text(3_750, ("USD", 3.75), "auto"), "1.00 K USD")
+
+    def test_setting_saved_validated_and_audited(self):
+        from apps.accounts.models import User
+        from apps.core.models import AuditLog, SystemSetting
+        admin = User.objects.create(username="scale.admin", email="scale.admin@aicc.example", full_name="Scale Admin", is_superuser=True, is_staff=True, global_role="ADMIN")
+        self.client.force_authenticate(admin)
+        self.assertEqual(SystemSetting.get().money_scale, "auto")
+        self.assertEqual(self.client.put("/api/settings/", {"money_scale": "B"}, format="json").status_code, 400)
+        r = self.client.put("/api/settings/", {"money_scale": "full"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["money_scale"], "full")
+        self.assertEqual(self.client.get("/api/meta/").data["settings"]["money_scale"], "full")
+        self.assertTrue(AuditLog.objects.filter(entity="settings", changes__contains=[{"field": "money_scale", "from": "auto", "to": "full"}]).exists())

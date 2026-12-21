@@ -1,0 +1,129 @@
+# Render Blueprint — IPCM TEST environment ("ayn-ipcm")
+#
+# Render dashboard → New → Blueprint → choose this repository (branch to test) → Apply.
+# It creates the project "ayn-ipcm" with the environment "test", holding:
+#   ayn-ipcm-db   PostgreSQL 16 database
+#   ayn-ipcm-api  Django API (Docker)                → https://ayn-ipcm-api.onrender.com
+#   ayn-ipcm      React web app (static site)        → https://ayn-ipcm.onrender.com   ← open this one
+# Render adds a short suffix to a URL when the name is already taken; the links between the services follow automatically.
+#
+# When you apply the Blueprint, Render asks for the secret values of ayn-ipcm-api:
+#   DEMO_PASSWORD  password of the seeded role accounts (left empty: a one-time password is printed in the API's deploy log)
+#   ADMIN_EMAIL / ADMIN_PASSWORD  optional system administrator account
+# After the first deploy: if ayn-ipcm built before the API had its URL (the app cannot sign in), run
+# "Manual Deploy → Deploy latest commit" on ayn-ipcm once.
+#
+# Test environment: free plans (the API sleeps after inactivity and wakes on the next request; the free database has a
+# time limit on Render — upgrade the plans, or recreate the database, to keep the data longer). The web app shows a
+# "Test environment" label. The database is seeded once with the lookups, the role accounts and the projects of
+# backend/initial_data (DGI, SSRR, GTE). Set SEED_DEMO=0 before the first deploy for an empty system.
+
+projects:
+  - name: ayn-ipcm
+    environments:
+      - name: test
+        databases:
+          - name: ayn-ipcm-db
+            databaseName: ayn_ipcm
+            user: ayn_ipcm
+            plan: free
+            postgresMajorVersion: "16"
+
+        services:
+          # ---------------- API: Django + DRF + Gunicorn ----------------
+          - type: web
+            name: ayn-ipcm-api
+            runtime: docker
+            plan: free
+            dockerfilePath: ./backend/Dockerfile
+            dockerContext: ./backend
+            healthCheckPath: /api/health/
+            autoDeploy: true
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: ayn-ipcm-db
+                  property: connectionString
+              - key: DJANGO_SECRET_KEY
+                generateValue: true
+              - key: JWT_SIGNING_KEY
+                generateValue: true
+              - key: DJANGO_DEBUG
+                value: "0"
+              - key: DJANGO_ALLOWED_HOSTS
+                value: ".onrender.com"
+              # the web app calls the API from its own onrender.com address
+              - key: CORS_ALLOWED_ORIGIN_REGEXES
+                value: '^https://ayn-ipcm(-[a-z0-9]+)?\.onrender\.com$'
+              - key: CSRF_TRUSTED_ORIGINS
+                value: "https://*.onrender.com"
+              - key: SECURE_COOKIES
+                value: "1"
+              - key: SECURE_SSL_REDIRECT
+                value: "1"
+              - key: SECURE_HSTS_SECONDS        # Render serves HTTPS only
+                value: "31536000"
+              - key: NUM_PROXIES
+                value: "1"
+              - key: ADMIN_ENABLED              # Django admin off in the test environment
+                value: "0"
+              - key: TIME_ZONE
+                value: Asia/Riyadh
+              - key: WEB_CONCURRENCY            # free instance: 512 MB
+                value: "2"
+              - key: SEED_DEMO                  # lookups, role accounts and the projects of backend/initial_data, once; 0 = empty system
+                value: "1"
+              - key: DEMO_PASSWORD              # fill in the dashboard (never in this file)
+                sync: false
+              - key: ADMIN_EMAIL
+                sync: false
+              - key: ADMIN_PASSWORD
+                sync: false
+
+          # ---------------- Web app: React (Vite) static site ----------------
+          - type: web
+            name: ayn-ipcm
+            runtime: static
+            rootDir: frontend
+            buildCommand: npm ci && npm run build
+            staticPublishPath: ./dist
+            pullRequestPreviewsEnabled: false
+            envVars:
+              - key: VITE_API_URL               # baked into the bundle at build time (host name; https is added)
+                fromService:
+                  type: web
+                  name: ayn-ipcm-api
+                  envVarKey: RENDER_EXTERNAL_HOSTNAME
+              - key: VITE_ENV_LABEL             # label shown in the app and the browser tab
+                value: Test environment
+              - key: NODE_VERSION
+                value: "22"
+            headers:
+              - path: /assets/*
+                name: Cache-Control
+                value: public, max-age=31536000, immutable
+              - path: /*
+                name: Content-Security-Policy
+                value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.onrender.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests"
+              - path: /*
+                name: X-Content-Type-Options
+                value: nosniff
+              - path: /*
+                name: X-Frame-Options
+                value: DENY
+              - path: /*
+                name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              - path: /*
+                name: Permissions-Policy
+                value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+              - path: /*
+                name: Strict-Transport-Security
+                value: "max-age=31536000; includeSubDomains"
+              - path: /*                        # keep the test site out of search engines
+                name: X-Robots-Tag
+                value: noindex, nofollow
+            routes:
+              - type: rewrite
+                source: /*
+                destination: /index.html

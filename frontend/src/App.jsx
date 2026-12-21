@@ -1,0 +1,78 @@
+import { lazy, Suspense } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useAuth } from "./auth";
+import Layout from "./components/Layout";
+import { Loading } from "./components/ui";
+import Login from "./pages/Login";
+
+const Overview = lazy(() => import("./pages/Overview"));
+const Projects = lazy(() => import("./pages/Projects"));
+const Inbox = lazy(() => import("./pages/Inbox"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const Help = lazy(() => import("./pages/Help"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Register = lazy(() => import("./pages/project/Register"));
+const Summary = lazy(() => import("./pages/project/Summary"));
+const Cases = lazy(() => import("./pages/project/Cases"));
+const Imports = lazy(() => import("./pages/project/Imports"));
+const Cpm = lazy(() => import("./pages/project/Cpm"));
+const Versions = lazy(() => import("./pages/project/Versions"));
+const ToManagement = lazy(() => import("./pages/project/Constraints"));   // older addresses of Constraints Management
+const ConstraintsManagement = lazy(() => import("./pages/project/ConstraintsManagement"));
+const ClearancePerformance = lazy(() => import("./pages/project/ClearancePerformance"));
+const Users = lazy(() => import("./pages/admin/Users"));
+const Lookups = lazy(() => import("./pages/admin/Lookups"));
+const Settings = lazy(() => import("./pages/admin/Settings"));
+const DataRules = lazy(() => import("./pages/admin/DataRules"));
+const AuditTrail = lazy(() => import("./pages/AuditTrail"));
+
+function Private({ children }) {
+  const { user, ready } = useAuth();
+  const loc = useLocation();
+  if (!ready) return <Loading />;
+  if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  // a password set by an administrator is temporary: nothing else opens until the person chooses their own
+  if (user.must_change_password && loc.pathname !== "/profile") return <Navigate to="/profile?first=1" replace />;
+  return children;
+}
+const Admin = ({ children }) => (useAuth().user?.is_admin ? children : <Navigate to="/" replace />);
+
+export default function App() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route element={<Private><Layout /></Private>}>
+          <Route index element={<Overview />} />
+          <Route path="projects" element={<Projects />} />
+          <Route path="inbox" element={<Inbox />} />
+          <Route path="audit" element={<AuditTrail />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="help" element={<Help />} />
+          <Route path="profile" element={<Profile />} />
+          <Route path="admin/users" element={<Admin><Users /></Admin>} />
+          <Route path="admin/lookups" element={<Admin><Lookups /></Admin>} />
+          <Route path="admin/settings" element={<Admin><Settings /></Admin>} />
+          <Route path="admin/data-rules" element={<Admin><DataRules /></Admin>} />
+          <Route path="p/:code">
+            <Route index element={<Navigate to="summary/4w" replace />} />
+            <Route path="planning" element={<Navigate to="../summary/4w" replace />} />
+            <Route path="constraints" element={<ToManagement />} />
+            <Route path="constraints-management" element={<ConstraintsManagement />} />
+            <Route path="actions" element={<ToManagement />} />
+            <Route path="performance" element={<ClearancePerformance />} />
+            <Route path="constraints/:id" element={<ToManagement />} />
+            <Route path="cpm" element={<Cpm />} />
+            <Route path="versions" element={<Versions />} />
+            <Route path="register" element={<Register />} />
+            <Route path="summary/:hz" element={<Summary />} />
+            <Route path="cases" element={<Cases />} />
+            <Route path="cases/:caseId" element={<Cases />} />
+            <Route path="imports" element={<Imports />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
