@@ -10,7 +10,7 @@ ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # ---- Stage 2: serve with nginx (unprivileged) on FRONTEND_PORT ----
-FROM nginxinc/nginx-unprivileged:1.28-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 # Port the web server listens on. Set FRONTEND_PORT in .env (Compose passes it here as a build arg and at run time).
 # Use a port of 1024 or above: the container runs as a non-root user.
 ARG FRONTEND_PORT=8080
