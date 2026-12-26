@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/staticfiles/
+*.sqlite3
+# Node
+node_modules/
+frontend/dist/
+# Environment — keep .env.example only
+.env
+!.env.example
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
