@@ -1,0 +1,37 @@
+{
+ "project": "IMR",
+ "duration": 133.0,
+ "chapters": [
+  {
+   "n": 1,
+   "title": "The PCM sends the look-ahead for confirmation",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 1.2
+  },
+  {
+   "n": 2,
+   "title": "The Project Director confirms the look-ahead",
+   "who": "Adam Reed \u00b7 Project Director",
+   "start": 18.14
+  },
+  {
+   "n": 3,
+   "title": "The Project Manager classifies the activities",
+   "who": "Marco Silva \u00b7 Project Manager",
+   "start": 43.63
+  },
+  {
+   "n": 4,
+   "title": "The PCM reviews and classifies it as a constraint",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 82.06
+  },
+  {
+   "n": 5,
+   "title": "Outcome \u2014 a constraint in Constraints Management",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 117.83
+  }
+ ],
+ "recorded": "2026-12-31"
+}

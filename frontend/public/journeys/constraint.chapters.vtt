@@ -1,0 +1,37 @@
+WEBVTT
+
+1
+00:00:01.200 --> 00:00:27.319
+1. Import the 4-month look-ahead
+
+2
+00:00:27.319 --> 00:00:38.922
+2. Constraints updated from the imported data
+
+3
+00:00:38.922 --> 00:01:08.894
+3. The PCM sets the action date
+
+4
+00:01:08.894 --> 00:01:57.784
+4. Procurement creates the clearance task
+
+5
+00:01:57.784 --> 00:02:57.211
+5. The assignee divides the task into subtasks
+
+6
+00:02:57.211 --> 00:04:03.555
+6. Progress updated until 100 %
+
+7
+00:04:03.555 --> 00:04:44.332
+7. Completed at 100 % — closure request to the PCM
+
+8
+00:04:44.332 --> 00:05:32.249
+8. The PCM decides — constraint closed and amount released
+
+9
+00:05:32.249 --> 00:05:57.819
+9. Reflected in the dashboards and statistics

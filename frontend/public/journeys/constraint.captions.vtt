@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:01.204 --> 00:00:08.794 position:66% size:62% align:center
+The Project Director imports the monthly 4-month look-ahead exported from P6 — the IMR file of 1,265 activities.
+
+2
+00:00:08.794 --> 00:00:15.763 position:66% size:62% align:center
+The data date of the look-ahead is entered; the file is checked against the Import & data rules before anything is saved.
+
+3
+00:00:15.763 --> 00:00:19.281 position:66% size:62% align:center
+The file check: 1,265 activities, the readiness split, critical activities and the data-quality grade.
+
+4
+00:00:19.281 --> 00:00:27.323 position:66% size:62% align:center
+Import — the version is saved and every activity's readiness and constraints come from the file.
+
+5
+00:00:27.323 --> 00:00:33.513 position:66% size:62% align:center
+IPCM synchronises the constraints straight away: one constraint per constraint column ticked in the file, each holding its activities.
+
+6
+00:00:33.513 --> 00:00:38.926 position:66% size:62% align:center
+Each constraint shows its responsible department, its activities and the 4-month amount it holds.
+
+7
+00:00:38.926 --> 00:00:58.999 position:66% size:62% align:center
+The Project Controls Manager opens the Subcontractor (Procurement) constraint and sets its action date — the required clearance date.
+
+8
+00:00:58.999 --> 00:01:08.897 position:66% size:62% align:center
+The action date bounds every task of the constraint: a task cannot end after it.
+
+9
+00:01:08.897 --> 00:01:30.635 position:66% size:62% align:center
+Procurement sees only its own constraints. The Procurement Officer opens Subcontractor (Procurement) and creates its clearance task.
+
+10
+00:01:30.635 --> 00:01:55.780 position:66% size:62% align:center
+The task gets a title, an assignee of the department, a priority and an end date on or before the action date.
+
+11
+00:01:55.780 --> 00:01:57.789 position:66% size:62% align:center
+The task is created and the assignee is notified.
+
+12
+00:01:57.789 --> 00:02:57.216 position:66% size:62% align:center
+The assignee is notified, opens the task from My tasks and divides it into weighted subtasks, each with its own person and dates.
+
+13
+00:02:57.216 --> 00:03:29.142 position:66% size:62% align:center
+Each subtask's progress is updated; the task's progress is the weighted average of its subtasks.
+
+14
+00:03:29.142 --> 00:04:03.559 position:66% size:62% align:center
+The second subtask is completed by its assignee, Nora Fischer (Procurement Officer).
+
+15
+00:04:03.559 --> 00:04:41.331 position:66% size:62% align:center
+With every subtask completed, the assignee completes the task. As it is the constraint's last open task, the closure request goes to the PCM.
+
+16
+00:04:41.331 --> 00:04:44.337 position:66% size:62% align:center
+The closure request is sent to the PCM with the completion evidence — the constraint is not closed directly.
+
+17
+00:04:44.337 --> 00:05:25.605 position:66% size:62% align:center
+The PCM is notified of the closure request, reviews the evidence and the amount it will release, and confirms.
+
+18
+00:05:25.605 --> 00:05:32.262 position:66% size:62% align:center
+The constraint is closed on the task's completion date and all its activities are released.
+
+19
+00:05:32.262 --> 00:05:36.691 position:66% size:62% align:center
+The released amount shows at once in Constraints Management, the Clearance performance and the Clearance Task Register.
+
+20
+00:05:36.691 --> 00:05:39.768 position:66% size:62% align:center
+Constraints Management: the constraint is listed under Closed constraints with its released amount.
+
+21
+00:05:39.768 --> 00:05:57.819 position:66% size:62% align:center
+Clearance performance: the constraint closed this month and the amount released are counted at once.

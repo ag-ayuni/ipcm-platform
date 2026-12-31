@@ -1,0 +1,29 @@
+WEBVTT
+
+1
+00:00:01.212 --> 00:00:15.637 position:66% size:62% align:center
+The PCM sends the look-ahead for confirmation: the Project Director confirms the look-ahead and every No Issue activity goes to the Project Manager.
+
+2
+00:00:15.637 --> 00:00:18.143 position:66% size:62% align:center
+The request is sent — the PM classifies each activity within 24 hours, otherwise it is Confirmed automatically.
+
+3
+00:00:18.143 --> 00:00:43.637 position:66% size:62% align:center
+The Project Director is notified and confirms the look-ahead.
+
+4
+00:00:43.637 --> 00:01:09.184 position:66% size:62% align:center
+The Project Manager classifies each No Issue activity: Confirmed, or Not Confirmed with notes for the PCM and PD.
+
+5
+00:01:09.184 --> 00:01:22.066 position:66% size:62% align:center
+One activity is Not Confirmed — the material for it is not approved yet.
+
+6
+00:01:22.066 --> 00:01:57.830 position:66% size:62% align:center
+The PCM reviews the Not Confirmed activity and classifies it as a Controllable constraint — Material (Procurement), with its action date and details.
+
+7
+00:01:57.830 --> 00:02:12.997 position:66% size:62% align:center
+The activity's readiness changes to Controlled and it now sits under the Material (Procurement) constraint, whose clearance follows the first journey.

@@ -1,0 +1,49 @@
+{
+ "project": "IMR",
+ "duration": 182.35,
+ "chapters": [
+  {
+   "n": 1,
+   "title": "The administrator opens the project team",
+   "who": "System administrator",
+   "start": 1.2
+  },
+  {
+   "n": 2,
+   "title": "Create the Project Director",
+   "who": "System administrator",
+   "start": 14.81
+  },
+  {
+   "n": 3,
+   "title": "Create the Project Controls Manager",
+   "who": "System administrator",
+   "start": 40.74
+  },
+  {
+   "n": 4,
+   "title": "Create the Project Manager",
+   "who": "System administrator",
+   "start": 66.09
+  },
+  {
+   "n": 5,
+   "title": "Create the Procurement department's people",
+   "who": "System administrator",
+   "start": 91.58
+  },
+  {
+   "n": 6,
+   "title": "The project team is ready",
+   "who": "System administrator",
+   "start": 145.68
+  },
+  {
+   "n": 7,
+   "title": "First sign-in: each person sets their own password",
+   "who": "Adam Reed \u00b7 Project Director",
+   "start": 157.23
+  }
+ ],
+ "recorded": "2026-12-31"
+}

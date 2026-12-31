@@ -1,0 +1,61 @@
+{
+ "project": "IMR",
+ "duration": 357.82,
+ "chapters": [
+  {
+   "n": 1,
+   "title": "Import the 4-month look-ahead",
+   "who": "Adam Reed \u00b7 Project Director",
+   "start": 1.2
+  },
+  {
+   "n": 2,
+   "title": "Constraints updated from the imported data",
+   "who": "IPCM \u2014 automatic synchronisation",
+   "start": 27.32
+  },
+  {
+   "n": 3,
+   "title": "The PCM sets the action date",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 38.92
+  },
+  {
+   "n": 4,
+   "title": "Procurement creates the clearance task",
+   "who": "Nora Fischer \u00b7 Procurement Officer",
+   "start": 68.89
+  },
+  {
+   "n": 5,
+   "title": "The assignee divides the task into subtasks",
+   "who": "Sam Patel \u00b7 Procurement Engineer",
+   "start": 117.78
+  },
+  {
+   "n": 6,
+   "title": "Progress updated until 100 %",
+   "who": "Sam Patel \u00b7 Procurement Engineer \u00b7 Nora Fischer \u00b7 Procurement Officer",
+   "start": 177.21
+  },
+  {
+   "n": 7,
+   "title": "Completed at 100 % \u2014 closure request to the PCM",
+   "who": "Sam Patel \u00b7 Procurement Engineer",
+   "start": 243.55
+  },
+  {
+   "n": 8,
+   "title": "The PCM decides \u2014 constraint closed and amount released",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 284.33
+  },
+  {
+   "n": 9,
+   "title": "Reflected in the dashboards and statistics",
+   "who": "Lena Park \u00b7 Project Controls Manager",
+   "start": 332.25
+  }
+ ],
+ "recorded": "2026-12-31"
+}
